@@ -72,6 +72,60 @@ export async function fetchMetaAds(accessToken, date) {
   return perAccount.flat();
 }
 
+// Gasto y compras del pixel por pais (`breakdowns=country`, codigo ISO de 2
+// letras), sumando todas las cuentas. Alimenta el ROAS por pais. A diferencia de
+// fetchMetaAds, si falla no tumba el reporte: el llamador lo marca como no
+// disponible. Devuelve [{ country, spend, purchases, purchaseValue }].
+export async function fetchMetaAdsByCountry(accessToken, date) {
+  const perAccount = await Promise.all(
+    META_AD_ACCOUNT_IDS.map(id => fetchAccountCountryInsights(accessToken, id, date)),
+  );
+  const byCountry = new Map();
+  for (const row of perAccount.flat()) {
+    const acc = byCountry.get(row.country) ?? { country: row.country, spend: 0, purchases: 0, purchaseValue: 0 };
+    acc.spend += row.spend;
+    acc.purchases += row.purchases;
+    acc.purchaseValue += row.purchaseValue;
+    byCountry.set(row.country, acc);
+  }
+  return [...byCountry.values()];
+}
+
+async function fetchAccountCountryInsights(accessToken, accountId, date) {
+  const params = new URLSearchParams({
+    access_token: accessToken,
+    time_range: JSON.stringify({ since: date, until: date }),
+    level: 'account',
+    breakdowns: 'country',
+    fields: 'spend,actions,action_values',
+    limit: '500',
+  });
+  let url = `https://graph.facebook.com/${META_API_VERSION}/act_${accountId}/insights?${params}`;
+  const rows = [];
+
+  while (url) {
+    const res = await fetchWithRetry(url, {}, { label: 'Meta' });
+    const json = await res.json();
+    if (json.error) {
+      throw new Error(`Meta API error (act_${accountId}, por pais): ${json.error.message}`);
+    }
+    rows.push(...(json.data || []));
+    url = json.paging?.next || null;
+  }
+  console.log(`[Meta] act_${accountId}: ${rows.length} filas por pais`);
+
+  return rows.map(row => {
+    const actions = extractActions(row.actions, ACTION_MAP);
+    const values = extractActions(row.action_values, ACTION_VALUE_MAP);
+    return {
+      country: String(row.country || '').toUpperCase() || '??',
+      spend: parseFloat(row.spend) || 0,
+      purchases: actions.actions_offsite_conversion_fb_pixel_purchase,
+      purchaseValue: values.action_values_offsite_conversion_fb_pixel_purchase,
+    };
+  });
+}
+
 async function fetchAccountInsights(accessToken, accountId, date) {
   const fields = 'account_id,account_name,spend,impressions,clicks,actions,action_values,cpc,cpm,ctr,frequency';
   const params = new URLSearchParams({

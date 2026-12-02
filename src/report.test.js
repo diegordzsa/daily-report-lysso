@@ -252,3 +252,133 @@ test('el reporte no deja ** literales del diagnostico', () => {
   assert.ok(!texto.includes('**'));
   assert.ok(texto.includes('  1. *Punto debil:* checkout'));
 });
+
+// --- Ventas y ROAS por pais (Espana, Mexico, Chile) ---------------------------
+
+// Ventas reales del 1-dic-2026 (ShopifyQL `shipping_country_code`), que suman el
+// Net Sales del reporte de ese dia: 2256.00 EUR en 30 pedidos. El gasto es de
+// mentira.
+const VENTAS_PAIS = [
+  { country: 'ES', orders: 19, netSales: 1398.09 },
+  { country: 'CL', orders: 6, netSales: 514.30 },
+  { country: 'MX', orders: 4, netSales: 242.71 },
+  { country: 'US', orders: 1, netSales: 100.90 },
+];
+const ADS_PAIS = [
+  { country: 'ES', spend: 400, purchases: 10, purchaseValue: 900 },
+  { country: 'MX', spend: 200, purchases: 3, purchaseValue: 300 },
+  { country: 'CL', spend: 150, purchases: 5, purchaseValue: 450 },
+  // Gasto residual (<2% del total) en un pais sin ventas: va a "Otros".
+  { country: 'FR', spend: 1, purchases: 0, purchaseValue: 0 },
+];
+
+test('el desglose por pais cruza ventas y gasto y calcula % y ROAS', async () => {
+  const { buildCountryBreakdown } = await import('./report.js');
+  const cb = buildCountryBreakdown(VENTAS_PAIS, ADS_PAIS, 0.5);
+  assert.deepEqual(cb.rows.map(r => r.country), ['ES', 'CL', 'MX', 'US', 'OTROS']);
+  assert.equal(Math.round(cb.totalSales * 100) / 100, 2256);
+  const es = cb.rows[0];
+  assert.equal(Math.round(es.share), 62);
+  assert.equal(es.spendStore, 200);
+  assert.equal(es.merROAS, 1398.09 / 200);
+  assert.equal(es.metaROAS, 2.25);
+  // Sin gasto no hay ROAS (null), no un 0x.
+  const us = cb.rows[3];
+  assert.equal(us.merROAS, null);
+  assert.equal(us.metaROAS, null);
+  assert.equal(cb.rows[4].spend, 1);
+  // Las cuotas suman 100%.
+  assert.equal(Math.round(cb.rows.reduce((s, r) => s + r.share, 0)), 100);
+});
+
+test('sin tipo de cambio el MER-ROAS por pais queda n/d pero el ROAS Meta sigue', async () => {
+  const { buildCountryBreakdown } = await import('./report.js');
+  const cb = buildCountryBreakdown(VENTAS_PAIS, ADS_PAIS, null);
+  assert.equal(cb.rows[0].merROAS, null);
+  assert.equal(cb.rows[0].metaROAS, 2.25);
+});
+
+test('el reporte muestra ventas, % y ROAS por pais entre revenue y el embudo', () => {
+  const metrics = calculateMetrics([], [], 1, null, { salesByCountry: VENTAS_PAIS, adsByCountry: ADS_PAIS });
+  const texto = formatReport({ date: '2026-12-01', metrics, diagnosis: DIAGNOSTICO });
+  assert.ok(texto.includes('VENTAS POR PAÍS'));
+  assert.ok(texto.includes('  🇪🇸 *España*: €1398,09 (62%) · 19 órdenes\n' +
+    '      Gasto: $400,00 | MER-ROAS: 3,50x | ROAS Meta: 2,25x'), texto);
+  assert.ok(texto.includes('🇲🇽 *México*: €242,71 (11%) · 4 órdenes'));
+  assert.ok(texto.includes('🇨🇱 *Chile*: €514,30 (23%) · 6 órdenes'));
+  assert.ok(texto.includes('*Estados Unidos*: €100,90 (4%) · 1 orden\n      _Sin gasto en Meta_'));
+  assert.ok(texto.includes('*Otros países*'));
+  assert.ok(!texto.includes('Francia'));
+  assert.ok(!texto.includes('NaN'));
+  assert.ok(texto.indexOf('REVENUE') < texto.indexOf('VENTAS POR PAÍS'));
+  assert.ok(texto.indexOf('VENTAS POR PAÍS') < texto.indexOf('CONVERSIÓN TIENDA'));
+});
+
+test('si falla el gasto por pais, salen las ventas y se dice por que falta el ROAS', () => {
+  const metrics = calculateMetrics([], [], 1, null, { salesByCountry: VENTAS_PAIS, adsByCountry: null });
+  metrics.countryAdsError = 'Meta API error (act_1, por pais): boom';
+  const texto = formatReport({ date: '2026-12-01', metrics, diagnosis: DIAGNOSTICO });
+  assert.ok(texto.includes('*España*: €1398,09 (62%) · 19 órdenes'));
+  assert.ok(!texto.includes('Gasto: $400'));
+  assert.ok(texto.includes('_ROAS por país no disponible — Meta API error (act_1, por pais): boom_'));
+});
+
+test('si fallan las ventas por pais, la seccion dice que no esta disponible', () => {
+  const metrics = calculateMetrics([], [], 1);
+  metrics.countrySalesError = 'al token de Shopify le falta el scope read_reports';
+  const texto = formatReport({ date: '2026-12-01', metrics, diagnosis: DIAGNOSTICO });
+  assert.ok(texto.includes('VENTAS POR PAÍS*\n  _No disponible — al token de Shopify le falta el scope read_reports_'));
+});
+
+test('parseSalesByCountryResponse traduce el nombre de pais de ShopifyQL a codigo ISO', async () => {
+  const { parseSalesByCountryResponse, SALES_BY_COUNTRY_SHOPIFYQL } = await import('./shopify.js');
+  // Asi contesta ShopifyQL (`GROUP BY shipping_country`): nombres en ingles.
+  const columns = [{ name: 'shipping_country' }, { name: 'orders' }, { name: 'net_sales' }];
+  const objetos = parseSalesByCountryResponse({ data: { shopifyqlQuery: { parseErrors: [], tableData: {
+    columns, rows: [
+      { shipping_country: 'Spain', orders: '19', net_sales: '1398.09' },
+      { shipping_country: 'Chile', orders: '6', net_sales: '514.3' },
+      { shipping_country: 'Mexico', orders: '4', net_sales: '242.71' },
+      { shipping_country: 'United States', orders: '1', net_sales: '100.9' },
+      { shipping_country: null, orders: '1', net_sales: '5' },
+    ],
+  } } } });
+  assert.deepEqual(objetos.map(r => r.country), ['ES', 'CL', 'MX', 'US', '??']);
+  assert.deepEqual(objetos[0], { country: 'ES', orders: 19, netSales: 1398.09 });
+  // Filas como arrays posicionales y con la dimension de respaldo.
+  const arrays = parseSalesByCountryResponse({ data: { shopifyqlQuery: { parseErrors: [], tableData: {
+    columns: [{ name: 'billing_country' }, { name: 'orders' }, { name: 'net_sales' }],
+    rows: [['Mexico', '4', '242.71']],
+  } } } }, 'billing_country');
+  assert.deepEqual(arrays, [{ country: 'MX', orders: 4, netSales: 242.71 }]);
+  // Nada de `_code`: esa columna no existe en la API 2026-07 del reporte.
+  assert.equal(SALES_BY_COUNTRY_SHOPIFYQL('2026-12-01'),
+    'FROM sales SHOW orders, net_sales GROUP BY shipping_country SINCE 2026-12-01 UNTIL 2026-12-01');
+});
+
+test('un nombre de pais desconocido se queda tal cual y sale en el reporte', async () => {
+  const { countryCodeFromName } = await import('./shopify.js');
+  assert.equal(countryCodeFromName('Narnia'), 'Narnia');
+  assert.equal(countryCodeFromName('es'), 'ES');
+  const metrics = calculateMetrics([], [], 1, null,
+    { salesByCountry: [{ country: 'Narnia', orders: 1, netSales: 10 }], adsByCountry: [] });
+  const texto = formatReport({ date: '2026-12-01', metrics, diagnosis: DIAGNOSTICO });
+  assert.ok(texto.includes('*Narnia*: €10,00 (100%) · 1 orden'));
+});
+
+test('si shipping_country no existe en la version de la API, reintenta con billing_country', async () => {
+  const { fetchShopifySalesByCountry } = await import('./shopify.js');
+  const consultas = [];
+  const fetchImpl = async (_url, opts) => {
+    const q = JSON.parse(opts.body).variables.q;
+    consultas.push(q);
+    const body = q.includes('shipping_country')
+      ? { data: { shopifyqlQuery: { tableData: null, parseErrors: ["Column Not Found: Column 'shipping_country' not found"] } } }
+      : { data: { shopifyqlQuery: { parseErrors: [], tableData: {
+        columns: [], rows: [{ billing_country: 'Chile', orders: '6', net_sales: '514.3' }] } } } };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const filas = await fetchShopifySalesByCountry('2026-12-01', { fetchImpl });
+  assert.equal(consultas.length, 2);
+  assert.deepEqual(filas, [{ country: 'CL', orders: 6, netSales: 514.3 }]);
+});

@@ -1,6 +1,8 @@
 import { pathToFileURL } from 'node:url';
-import { fetchShopifyOrders, fetchShopifyFunnel, getYesterday } from './shopify.js';
-import { fetchMetaAds, fetchAllAdAccountInfo } from './meta.js';
+import {
+  fetchShopifyOrders, fetchShopifyFunnel, fetchShopifySalesByCountry, getYesterday,
+} from './shopify.js';
+import { fetchMetaAds, fetchMetaAdsByCountry, fetchAllAdAccountInfo } from './meta.js';
 import { hoursSinceDayClose } from './freshness.js';
 import { explainHttpError } from './http.js';
 import { generateDiagnosis } from './claude.js';
@@ -170,6 +172,18 @@ async function run() {
     },
   );
 
+  // Desglose por pais (Espana, Mexico, Chile...): tambien es un extra. Sin ventas
+  // por pais no hay seccion; sin gasto por pais la seccion sale sin ROAS.
+  const optional = (promise, what) => promise.then(
+    data => ({ data, error: null }),
+    err => {
+      console.warn(`[${what}] no disponible: ${err.message}`);
+      return { data: null, error: err.message };
+    },
+  );
+  const salesByCountryPromise = optional(fetchShopifySalesByCountry(yesterday), 'Shopify ventas por pais');
+  const adsByCountryPromise = optional(fetchMetaAdsByCountry(META_ACCESS_TOKEN, yesterday), 'Meta gasto por pais');
+
   let metaData, shopifyData;
   try {
     [metaData, shopifyData] = await Promise.all([
@@ -233,8 +247,20 @@ async function run() {
 
   const adToStoreRate = await fetchAdToStoreRate();
   const funnel = await funnelPromise;
-  const metrics = calculateMetrics(metaData, shopifyData, adToStoreRate, funnel.data);
+  const [salesByCountry, adsByCountry] = await Promise.all([salesByCountryPromise, adsByCountryPromise]);
+  const metrics = calculateMetrics(metaData, shopifyData, adToStoreRate, funnel.data, {
+    salesByCountry: salesByCountry.data,
+    adsByCountry: adsByCountry.data,
+  });
   metrics.storeFunnelError = funnel.error;
+  metrics.countrySalesError = salesByCountry.error;
+  metrics.countryAdsError = adsByCountry.error;
+  if (metrics.countryBreakdown) {
+    const cb = metrics.countryBreakdown;
+    console.log(`[Debug] Por pais: ${cb.rows.map(r =>
+      `${r.country} ${r.netSales.toFixed(2)}/${r.spend.toFixed(2)}`).join(', ')} ` +
+      `(suma ventas ${cb.totalSales.toFixed(2)} vs Net Sales ${metrics.shopifyRevenue.toFixed(2)})`);
+  }
 
   const subDebug = metrics.subscriptionCounts.map(s => `${s.label}: ${s.count}`).join(', ');
   console.log(`[Debug] Orders: ${metrics.shopifyOrders}, Net Sales: ${metrics.shopifyRevenue.toFixed(2)}${subDebug ? `, ${subDebug}` : ''}`);
@@ -276,9 +302,76 @@ function hasTag(row, tag) {
   return tags.includes(tag);
 }
 
+// Un pais con gasto pero sin ventas se muestra igual (es justo el que interesa
+// ver), salvo que su gasto sea residual: Meta reparte centimos en paises donde
+// nadie apunta (gente de viaje). Esos van juntos en "Otros".
+const MIN_SPEND_SHARE_TO_LIST = 0.02;
+
+// Ventas (Shopify, moneda tienda) y gasto (Meta, moneda ads) cruzados por codigo de
+// pais ISO. El MER-ROAS de cada pais divide ventas entre gasto convertido a moneda
+// de tienda, igual que el MER-ROAS total. null = no hay datos de ventas por pais.
+export function buildCountryBreakdown(salesByCountry, adsByCountry, adToStoreRate) {
+  if (!salesByCountry) return null;
+  const ads = adsByCountry ?? [];
+  const totalSales = salesByCountry.reduce((s, r) => s + r.netSales, 0);
+  const totalSpend = ads.reduce((s, r) => s + r.spend, 0);
+
+  const byCode = new Map();
+  const entry = (country) => {
+    if (!byCode.has(country)) {
+      byCode.set(country, { country, orders: 0, netSales: 0, spend: 0, purchaseValue: 0 });
+    }
+    return byCode.get(country);
+  };
+  for (const r of salesByCountry) {
+    const e = entry(r.country);
+    e.orders += r.orders;
+    e.netSales += r.netSales;
+  }
+  for (const r of ads) {
+    const e = entry(r.country);
+    e.spend += r.spend;
+    e.purchaseValue += r.purchaseValue;
+  }
+
+  const listed = [];
+  const otros = { country: 'OTROS', orders: 0, netSales: 0, spend: 0, purchaseValue: 0 };
+  for (const e of byCode.values()) {
+    const relevant = e.orders > 0 || e.netSales !== 0
+      || (totalSpend > 0 && e.spend / totalSpend >= MIN_SPEND_SHARE_TO_LIST);
+    if (relevant) {
+      listed.push(e);
+    } else {
+      otros.orders += e.orders;
+      otros.netSales += e.netSales;
+      otros.spend += e.spend;
+      otros.purchaseValue += e.purchaseValue;
+    }
+  }
+  listed.sort((a, b) => b.netSales - a.netSales || b.spend - a.spend);
+  if (otros.spend > 0 || otros.netSales !== 0) listed.push(otros);
+
+  const rows = listed.map(e => {
+    const spendStore = adToStoreRate == null ? null : e.spend * adToStoreRate;
+    return {
+      ...e,
+      share: totalSales > 0 ? (e.netSales / totalSales) * 100 : 0,
+      spendStore,
+      // Sin gasto no hay ROAS que calcular (null), no un 0x.
+      merROAS: spendStore != null && spendStore > 0 ? e.netSales / spendStore : null,
+      metaROAS: e.spend > 0 ? e.purchaseValue / e.spend : null,
+    };
+  });
+
+  return { rows, totalSales, adsAvailable: adsByCountry != null };
+}
+
 // Exportada para poder probar el caso "las dos fuentes vacias" sin tocar las APIs:
 // es el que dejo el reporte en rojo tres dias de agosto de 2026.
-export function calculateMetrics(metaRows, shopifyRows, adToStoreRate, storeFunnel = null) {
+export function calculateMetrics(
+  metaRows, shopifyRows, adToStoreRate, storeFunnel = null,
+  { salesByCountry = null, adsByCountry = null } = {},
+) {
   // Todo lo que sale de Meta viene en la moneda de la cuenta de ads.
   const adSpend = sum(metaRows, 'spend');
   const impressions = sum(metaRows, 'impressions');
@@ -340,6 +433,7 @@ export function calculateMetrics(metaRows, shopifyRows, adToStoreRate, storeFunn
 
   return {
     storeFunnel: storeFunnelData,
+    countryBreakdown: buildCountryBreakdown(salesByCountry, adsByCountry, adToStoreRate),
     adSpend, adSpendStore, adToStoreRate, spendByAccount,
     impressions, clicks, linkClicks, addToCarts,
     checkoutsInitiated, metaOrders, metaAttributedRevenue,

@@ -96,6 +96,65 @@ function buildStoreFunnelLines(metrics) {
   ];
 }
 
+// --- Ventas y ROAS por pais ---------------------------------------------------
+// Lysso vende desde una sola tienda en Espana, Mexico y Chile. Cada pais en dos
+// lineas: cuanto vendio y que parte del total es, y debajo su gasto en Meta con
+// el MER-ROAS (ventas Shopify / gasto, como el total) y el ROAS del pixel.
+
+let regionNames = null;
+function countryName(code) {
+  if (code === 'OTROS') return 'Otros países';
+  if (!/^[A-Z]{2}$/.test(code)) return 'Sin país';
+  try {
+    regionNames ??= new Intl.DisplayNames(['es'], { type: 'region' });
+    return regionNames.of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+function countryFlag(code) {
+  if (code === 'OTROS') return ':globe_with_meridians:';
+  if (!/^[A-Z]{2}$/.test(code)) return ':grey_question:';
+  return String.fromCodePoint(...[...code].map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
+}
+
+function fmtRoas(n) {
+  return `${n.toLocaleString(STORE_LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x`;
+}
+
+function buildCountryLines(metrics) {
+  const header = `:earth_americas: *VENTAS POR PAÍS*`;
+  const cb = metrics.countryBreakdown;
+  if (!cb) {
+    const reason = metrics.countrySalesError ? ` — ${metrics.countrySalesError}` : '';
+    return [header, `  _No disponible${reason}_`];
+  }
+  if (cb.rows.length === 0) return [header, `  _Sin ventas ni gasto ayer_`];
+
+  const lines = [header];
+  for (const r of cb.rows) {
+    lines.push(
+      `  ${countryFlag(r.country)} *${countryName(r.country)}*: ` +
+      `${STORE_CURRENCY}${fmt(r.netSales)} (${Math.round(r.share)}%) · ` +
+      `${r.orders} ${r.orders === 1 ? 'orden' : 'órdenes'}`);
+    if (!cb.adsAvailable) continue;
+    if (r.spend <= 0) {
+      lines.push(`      _Sin gasto en Meta_`);
+      continue;
+    }
+    const mer = r.merROAS != null ? fmtRoas(r.merROAS) : 'n/d';
+    lines.push(
+      `      Gasto: ${AD_CURRENCY}${fmt(r.spend)} | MER-ROAS: ${mer} | ` +
+      `ROAS Meta: ${fmtRoas(r.metaROAS)}`);
+  }
+  if (!cb.adsAvailable) {
+    const reason = metrics.countryAdsError ? ` — ${metrics.countryAdsError}` : '';
+    lines.push(`  _ROAS por país no disponible${reason}_`);
+  }
+  return lines;
+}
+
 // Nombre legible de una zona horaria para la nota. Lo que no esta aqui sale con
 // su ultimo tramo ("America/Bogota" -> "Bogota").
 const ZONE_LABELS = {
@@ -168,6 +227,7 @@ export function formatReport({
     ? `${metrics.merROAS.toFixed(2)}x`
     : `n/d (sin tipo de cambio ${AD_CURRENCY_CODE}→${STORE_CURRENCY_CODE})`;
 
+  lines.push(``, ...buildCountryLines(metrics));
   lines.push(``, ...buildStoreFunnelLines(metrics));
 
   lines.push(

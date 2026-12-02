@@ -387,6 +387,14 @@ carrito, % llegaron al checkout, % conversion — los mismos numeros que Shopify
 Analytics), que sale de una consulta ShopifyQL al dataset `sessions`. Los % son
 sobre el total de sesiones, igual que en Shopify.
 
+`read_reports` tambien alimenta *VENTAS POR PAÍS*: ShopifyQL `FROM sales SHOW
+orders, net_sales GROUP BY shipping_country_code` (pais de envio). Verificado el
+2026-12-02: para el 1-dic suma exactamente el Net Sales del reporte (2256.00 EUR,
+30 pedidos: ES 19, CL 6, MX 4, US 1). El gasto por pais sale de Meta con
+`breakdowns=country` (sumando EASY_02 y EASY_04), y de ahi el MER-ROAS y el ROAS
+del pixel de cada pais. Si cualquiera de las dos lecturas falla, el reporte sale
+igual con la parte que falta marcada como no disponible.
+
 Si el token solo tiene `read_orders` (el token original), el reporte se publica
 igual y esa seccion dice *"No disponible — al token de Shopify le falta el scope
 read_reports"*. Para activarla:

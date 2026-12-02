@@ -24,6 +24,25 @@ function buildStoreFunnelBlock(metrics) {
 `;
 }
 
+// Ventas y ROAS por pais. Las ventas son de Shopify (moneda tienda) y el gasto de
+// Meta (moneda ads); el MER-ROAS ya viene convertido.
+function buildCountryBlock(metrics) {
+  const cb = metrics.countryBreakdown;
+  if (!cb) return 'POR PAIS: no disponible hoy.\n';
+  const rows = cb.rows.map(r => {
+    const ventas = `${r.country}: ventas ${STORE_CURRENCY}${r.netSales.toFixed(2)} ${STORE_CURRENCY_CODE} ` +
+      `(${r.share.toFixed(0)}% del total, ${r.orders} ordenes)`;
+    if (!cb.adsAvailable) return `- ${ventas}`;
+    if (r.spend <= 0) return `- ${ventas}, sin gasto en Meta`;
+    return `- ${ventas}, gasto ${AD_CURRENCY}${r.spend.toFixed(2)} ${AD_CURRENCY_CODE}, ` +
+      `MER-ROAS ${r.merROAS != null ? `${r.merROAS.toFixed(2)}x` : 'n/d'}, ` +
+      `ROAS Meta ${r.metaROAS.toFixed(2)}x`;
+  });
+  return `POR PAIS (pais de envio en Shopify / pais de entrega del anuncio en Meta):
+${rows.join('\n')}
+`;
+}
+
 function buildRoasInstruction() {
   if (STORE_INDUSTRY && ROAS_BENCHMARK) {
     return `2. Si el ROAS es bueno, malo o normal para un DTC de ${STORE_INDUSTRY} (benchmark: ${ROAS_BENCHMARK})`;
@@ -90,9 +109,10 @@ METRICAS SHOPIFY (fuente de verdad, en ${STORE_CURRENCY_CODE}):
 - Ordenes reales: ${metrics.shopifyOrders}
 - AOV: ${STORE_CURRENCY}${metrics.shopifyAOV.toFixed(2)} ${STORE_CURRENCY_CODE}${subscriptionSection}
 
+${buildCountryBlock(metrics)}
 Identifica en 3-4 lineas:
 1. Cual es el punto mas debil del funnel hoy y por que
-${buildRoasInstruction()}
+${buildRoasInstruction()} (y si algun pais destaca por arriba o por abajo)
 3. Si hay discrepancia significativa entre el ROAS Meta y el MER-ROAS, que implica
 4. Una accion concreta que se deberia tomar hoy
 

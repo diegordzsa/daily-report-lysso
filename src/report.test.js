@@ -330,21 +330,55 @@ test('si fallan las ventas por pais, la seccion dice que no esta disponible', ()
   assert.ok(texto.includes('VENTAS POR PAÍS*\n  _No disponible — al token de Shopify le falta el scope read_reports_'));
 });
 
-test('parseSalesByCountryResponse lee filas como objetos o como arrays', async () => {
+test('parseSalesByCountryResponse traduce el nombre de pais de ShopifyQL a codigo ISO', async () => {
   const { parseSalesByCountryResponse, SALES_BY_COUNTRY_SHOPIFYQL } = await import('./shopify.js');
-  const columns = [{ name: 'shipping_country_code' }, { name: 'orders' }, { name: 'net_sales' }];
+  // Asi contesta ShopifyQL (`GROUP BY shipping_country`): nombres en ingles.
+  const columns = [{ name: 'shipping_country' }, { name: 'orders' }, { name: 'net_sales' }];
   const objetos = parseSalesByCountryResponse({ data: { shopifyqlQuery: { parseErrors: [], tableData: {
-    columns, rows: [{ shipping_country_code: 'ES', orders: '19', net_sales: '1398.09' },
-      { shipping_country_code: null, orders: '1', net_sales: '5' }],
+    columns, rows: [
+      { shipping_country: 'Spain', orders: '19', net_sales: '1398.09' },
+      { shipping_country: 'Chile', orders: '6', net_sales: '514.3' },
+      { shipping_country: 'Mexico', orders: '4', net_sales: '242.71' },
+      { shipping_country: 'United States', orders: '1', net_sales: '100.9' },
+      { shipping_country: null, orders: '1', net_sales: '5' },
+    ],
   } } } });
-  assert.deepEqual(objetos, [
-    { country: 'ES', orders: 19, netSales: 1398.09 },
-    { country: '??', orders: 1, netSales: 5 },
-  ]);
+  assert.deepEqual(objetos.map(r => r.country), ['ES', 'CL', 'MX', 'US', '??']);
+  assert.deepEqual(objetos[0], { country: 'ES', orders: 19, netSales: 1398.09 });
+  // Filas como arrays posicionales y con la dimension de respaldo.
   const arrays = parseSalesByCountryResponse({ data: { shopifyqlQuery: { parseErrors: [], tableData: {
-    columns, rows: [['MX', '4', '242.71']],
-  } } } });
+    columns: [{ name: 'billing_country' }, { name: 'orders' }, { name: 'net_sales' }],
+    rows: [['Mexico', '4', '242.71']],
+  } } } }, 'billing_country');
   assert.deepEqual(arrays, [{ country: 'MX', orders: 4, netSales: 242.71 }]);
+  // Nada de `_code`: esa columna no existe en la API 2026-07 del reporte.
   assert.equal(SALES_BY_COUNTRY_SHOPIFYQL('2026-12-01'),
-    'FROM sales SHOW orders, net_sales GROUP BY shipping_country_code SINCE 2026-12-01 UNTIL 2026-12-01');
+    'FROM sales SHOW orders, net_sales GROUP BY shipping_country SINCE 2026-12-01 UNTIL 2026-12-01');
+});
+
+test('un nombre de pais desconocido se queda tal cual y sale en el reporte', async () => {
+  const { countryCodeFromName } = await import('./shopify.js');
+  assert.equal(countryCodeFromName('Narnia'), 'Narnia');
+  assert.equal(countryCodeFromName('es'), 'ES');
+  const metrics = calculateMetrics([], [], 1, null,
+    { salesByCountry: [{ country: 'Narnia', orders: 1, netSales: 10 }], adsByCountry: [] });
+  const texto = formatReport({ date: '2026-12-01', metrics, diagnosis: DIAGNOSTICO });
+  assert.ok(texto.includes('*Narnia*: €10,00 (100%) · 1 orden'));
+});
+
+test('si shipping_country no existe en la version de la API, reintenta con billing_country', async () => {
+  const { fetchShopifySalesByCountry } = await import('./shopify.js');
+  const consultas = [];
+  const fetchImpl = async (_url, opts) => {
+    const q = JSON.parse(opts.body).variables.q;
+    consultas.push(q);
+    const body = q.includes('shipping_country')
+      ? { data: { shopifyqlQuery: { tableData: null, parseErrors: ["Column Not Found: Column 'shipping_country' not found"] } } }
+      : { data: { shopifyqlQuery: { parseErrors: [], tableData: {
+        columns: [], rows: [{ billing_country: 'Chile', orders: '6', net_sales: '514.3' }] } } } };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const filas = await fetchShopifySalesByCountry('2026-12-01', { fetchImpl });
+  assert.equal(consultas.length, 2);
+  assert.deepEqual(filas, [{ country: 'CL', orders: 6, netSales: 514.3 }]);
 });

@@ -104,7 +104,9 @@ function buildStoreFunnelLines(metrics) {
 let regionNames = null;
 function countryName(code) {
   if (code === 'OTROS') return 'Otros países';
-  if (!/^[A-Z]{2}$/.test(code)) return 'Sin país';
+  if (code === '??' || code === 'UNKNOWN') return 'Sin país';
+  // Un nombre que no se pudo traducir a codigo ISO se muestra tal cual.
+  if (!/^[A-Z]{2}$/.test(code)) return code;
   try {
     regionNames ??= new Intl.DisplayNames(['es'], { type: 'region' });
     return regionNames.of(code) || code;

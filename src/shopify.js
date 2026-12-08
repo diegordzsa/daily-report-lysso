@@ -36,7 +36,7 @@ export async function fetchShopifyOrders() {
     created_at_min: `${minDate}T00:00:00Z`,
     created_at_max: `${maxDate}T23:59:59Z`,
     limit: '250',
-    fields: 'id,created_at,subtotal_price,total_discounts,tags,line_items',
+    fields: 'id,created_at,subtotal_price,total_discounts,tags,source_name,line_items',
   });
 
   const allOrders = [];
@@ -66,6 +66,8 @@ export async function fetchShopifyOrders() {
     order_count: 1,
     order_net_sales: parseFloat(order.subtotal_price) || 0,
     order_tags: order.tags || '',
+    // 'web' en el checkout; 'subscription_contract' en un cobro recurrente.
+    order_source: order.source_name || '',
   }));
 }
 

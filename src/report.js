@@ -9,7 +9,7 @@ import { generateDiagnosis } from './claude.js';
 import { sendToSlack, formatReport } from './slack.js';
 import {
   STORE_NAME, META_ACCESS_TOKEN,
-  SLACK_WEBHOOK_URL, SUBSCRIPTION_TAGS,
+  SLACK_WEBHOOK_URL, SUBSCRIPTION_FIRST_ORDER_TAG, SUBSCRIPTION_TAG,
   META_ACCOUNT_TIMEZONE, STORE_TIMEZONE, MIN_HOURS_AFTER_CLOSE, MAX_WAIT_MINUTES,
   AD_CURRENCY_CODE, STORE_CURRENCY_CODE,
   ALERT_ON_FAILURE, ATTEMPT_LABEL,
@@ -262,8 +262,10 @@ async function run() {
       `(suma ventas ${cb.totalSales.toFixed(2)} vs Net Sales ${metrics.shopifyRevenue.toFixed(2)})`);
   }
 
-  const subDebug = metrics.subscriptionCounts.map(s => `${s.label}: ${s.count}`).join(', ');
-  console.log(`[Debug] Orders: ${metrics.shopifyOrders}, Net Sales: ${metrics.shopifyRevenue.toFixed(2)}${subDebug ? `, ${subDebug}` : ''}`);
+  const subs = metrics.subscriptions;
+  console.log(`[Debug] Orders: ${metrics.shopifyOrders}, Net Sales: ${metrics.shopifyRevenue.toFixed(2)}, ` +
+    `subs primeras: ${subs.first.count} (${subs.first.sales.toFixed(2)}), ` +
+    `renovaciones: ${subs.recurring.count} (${subs.recurring.sales.toFixed(2)})`);
   console.log(`[Debug] adSpend=${metrics.adSpend.toFixed(2)} ${AD_CURRENCY_CODE}, ` +
     `adSpendStore=${metrics.adSpendStore?.toFixed(2) ?? 'n/d'} ${STORE_CURRENCY_CODE}, ` +
     `merROAS=${metrics.merROAS?.toFixed(2) ?? 'n/d'}`);
@@ -297,9 +299,34 @@ function sum(rows, field) {
   return rows.reduce((acc, row) => acc + (Number(row[field]) || 0), 0);
 }
 
-function hasTag(row, tag) {
-  const tags = row.order_tags || '';
-  return tags.includes(tag);
+// Shopify devuelve los tags como un solo string separado por comas. Se comparan
+// tag a tag y sin mayusculas: con un `includes` sobre el string entero,
+// "Kaching Subscription" casaba tambien dentro de "Kaching Subscription First
+// Order" y cada primer pedido contaba ademas como renovacion.
+function tagSet(row) {
+  return new Set(String(row.order_tags || '')
+    .split(',').map(t => t.trim().toLowerCase()).filter(Boolean));
+}
+
+// 'first' = primer pedido de una suscripcion (alta nueva), 'recurring' = cobro de
+// renovacion, null = compra normal.
+export function classifySubscription(row) {
+  const tags = tagSet(row);
+  if (tags.has(SUBSCRIPTION_FIRST_ORDER_TAG.toLowerCase())) return 'first';
+  if (row.order_source === 'subscription_contract') return 'recurring';
+  if (tags.has(SUBSCRIPTION_TAG.toLowerCase())) return 'recurring';
+  return null;
+}
+
+function summarizeSubscriptions(orderRows) {
+  const out = { first: { count: 0, sales: 0 }, recurring: { count: 0, sales: 0 } };
+  for (const row of orderRows) {
+    const kind = classifySubscription(row);
+    if (!kind) continue;
+    out[kind].count += 1;
+    out[kind].sales += Number(row.order_net_sales) || 0;
+  }
+  return out;
 }
 
 // Un pais con gasto pero sin ventas se muestra igual (es justo el que interesa
@@ -415,10 +442,8 @@ export function calculateMetrics(
     : (adSpendStore > 0 ? shopifyRevenue / adSpendStore : 0);
 
   const orderRows = shopifyRows.filter(r => Number(r.order_count) > 0);
-  const subscriptionCounts = SUBSCRIPTION_TAGS.map(({ tag, label }) => ({
-    label,
-    count: orderRows.filter(r => hasTag(r, tag)).length,
-  }));
+  // Ya van incluidas en Ordenes y Net Sales: esto solo dice cuantas son subs.
+  const subscriptions = summarizeSubscriptions(orderRows);
 
   // Embudo de la tienda, con los mismos porcentajes que muestra Shopify en
   // Analytics: cada paso sobre el TOTAL de sesiones (no sobre el paso anterior).
@@ -439,7 +464,7 @@ export function calculateMetrics(
     checkoutsInitiated, metaOrders, metaAttributedRevenue,
     metaROAS, merROAS, cpo, ctr, addToCartRate, checkoutRate, purchaseRate,
     shopifyRevenue, shopifyOrders, shopifyAOV,
-    subscriptionCounts,
+    subscriptions,
   };
 }
 

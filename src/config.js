@@ -22,18 +22,6 @@ function numeric(name, defaultValue) {
   return n;
 }
 
-function parseSubscriptionTags(raw) {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(t => t.tag && t.label);
-  } catch {
-    console.error('SUBSCRIPTION_TAGS is not valid JSON — ignoring');
-    return [];
-  }
-}
-
 export const STORE_NAME = required('STORE_NAME');
 export const META_ACCESS_TOKEN = required('META_ACCESS_TOKEN');
 // Una o varias cuentas de Meta separadas por coma ("123,456"), con o sin `act_`.
@@ -101,4 +89,12 @@ export const META_API_VERSION = optional('META_API_VERSION', 'v26.0');
 export const SHOPIFY_API_VERSION = optional('SHOPIFY_API_VERSION', '2026-07');
 export const CLAUDE_MODEL = optional('CLAUDE_MODEL', 'claude-sonnet-4-6');
 export const REPORT_DATE = optional('REPORT_DATE');
-export const SUBSCRIPTION_TAGS = parseSubscriptionTags(optional('SUBSCRIPTION_TAGS'));
+
+// --- Suscripciones (Kaching Subscriptions, desde el 2026-12-04) --------------
+// El primer pedido de una suscripcion sale del checkout normal y Kaching lo marca
+// con "Kaching Subscription" + "Kaching Subscription First Order". Las
+// renovaciones las cobra Shopify contra el contrato: llegan con
+// source_name=subscription_contract y, previsiblemente, con "Kaching Subscription"
+// sin el "First Order". Basta con una de las dos senales para contarla.
+export const SUBSCRIPTION_FIRST_ORDER_TAG = optional('SUBSCRIPTION_FIRST_ORDER_TAG', 'Kaching Subscription First Order');
+export const SUBSCRIPTION_TAG = optional('SUBSCRIPTION_TAG', 'Kaching Subscription');

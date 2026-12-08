@@ -1,6 +1,6 @@
 import {
   STORE_NAME, STORE_CURRENCY, STORE_CURRENCY_CODE, AD_CURRENCY, AD_CURRENCY_CODE,
-  STORE_LOCALE, REPORT_TIME_LABEL, SUBSCRIPTION_TAGS, STORE_TIMEZONE,
+  STORE_LOCALE, REPORT_TIME_LABEL, STORE_TIMEZONE,
 } from './config.js';
 import { dayCloseInstant } from './freshness.js';
 
@@ -63,10 +63,14 @@ function splitIntoBlocks(text) {
   return blocks;
 }
 
+// Cuantas de las ordenes del dia son suscripcion: altas nuevas (primer pedido) y
+// renovaciones cobradas. Las dos ya estan dentro de Ordenes y Net Sales.
 function buildSubscriptionLine(metrics) {
-  if (SUBSCRIPTION_TAGS.length === 0 || !metrics.subscriptionCounts) return null;
-  const parts = metrics.subscriptionCounts.map(s => `${s.label}: ${s.count}`);
-  return `  ${parts.join(' | ')}`;
+  const s = metrics.subscriptions;
+  if (!s) return null;
+  const part = ({ count, sales }) =>
+    `${count}${count > 0 ? ` (${STORE_CURRENCY}${fmt(sales)})` : ''}`;
+  return `  Subs — Primeras: ${part(s.first)} | Renovaciones cobradas: ${part(s.recurring)}`;
 }
 
 // Un dia entero en ceros se lee igual que un reporte roto, y quien lo mira acaba

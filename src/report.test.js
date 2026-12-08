@@ -382,3 +382,33 @@ test('si shipping_country no existe en la version de la API, reintenta con billi
   assert.equal(consultas.length, 2);
   assert.deepEqual(filas, [{ country: 'CL', orders: 6, netSales: 514.3 }]);
 });
+
+// Tags reales de Lysso (Kaching Subscriptions). El 7-dic: #2336 primera mensual,
+// #2337 compra normal con bundle. Las renovaciones aun no existian: se prueban por
+// las dos senales (source_name y tag sin "First Order").
+const PEDIDOS_SUBS = [
+  { order_count: 1, order_net_sales: 39.9, order_tags: 'Kaching Subscription, Kaching Subscription First Order', order_source: 'web' },
+  { order_count: 1, order_net_sales: 89.89, order_tags: 'Kaching Bundles', order_source: 'web' },
+  { order_count: 1, order_net_sales: 39.9, order_tags: '', order_source: 'subscription_contract' },
+  { order_count: 1, order_net_sales: 79.9, order_tags: 'Kaching Subscription', order_source: 'web' },
+];
+
+test('separa primeras suscripciones de renovaciones sin contar una primera dos veces', async () => {
+  const { classifySubscription } = await import('./report.js');
+  assert.deepEqual(PEDIDOS_SUBS.map(classifySubscription), ['first', null, 'recurring', 'recurring']);
+
+  const metrics = calculateMetrics([], PEDIDOS_SUBS, 1);
+  assert.deepEqual(metrics.subscriptions, {
+    first: { count: 1, sales: 39.9 },
+    recurring: { count: 2, sales: 39.9 + 79.9 },
+  });
+  assert.equal(metrics.shopifyOrders, 4);
+});
+
+test('el reporte dice cuantas son subs, tambien cuando son cero', () => {
+  const texto = formatReport({ date: '2026-12-07', metrics: calculateMetrics([], PEDIDOS_SUBS, 1), diagnosis: DIAGNOSTICO });
+  assert.ok(texto.includes('Subs — Primeras: 1 (€39,90) | Renovaciones cobradas: 2 (€119,80)'), texto);
+
+  const vacio = formatReport({ date: '2026-12-07', metrics: calculateMetrics([], [], 1), diagnosis: DIAGNOSTICO });
+  assert.ok(vacio.includes('Subs — Primeras: 0 | Renovaciones cobradas: 0'));
+});

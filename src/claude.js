@@ -1,14 +1,18 @@
 import Anthropic from '@anthropic-ai/sdk';
 import {
   STORE_NAME, STORE_CURRENCY, STORE_CURRENCY_CODE, AD_CURRENCY, AD_CURRENCY_CODE,
-  STORE_INDUSTRY, ROAS_BENCHMARK, CLAUDE_MODEL, SUBSCRIPTION_TAGS,
+  STORE_INDUSTRY, ROAS_BENCHMARK, CLAUDE_MODEL,
 } from './config.js';
 
 function buildSubscriptionLines(metrics) {
-  if (SUBSCRIPTION_TAGS.length === 0 || !metrics.subscriptionCounts) return '';
-  return metrics.subscriptionCounts
-    .map(s => `- ${s.label}: ${s.count}`)
-    .join('\n');
+  const s = metrics.subscriptions;
+  if (!s) return '';
+  return [
+    `- Suscripciones nuevas (primer pedido, incluidas en las ordenes): ${s.first.count} ` +
+      `(${STORE_CURRENCY}${s.first.sales.toFixed(2)} ${STORE_CURRENCY_CODE})`,
+    `- Renovaciones de suscripcion cobradas (incluidas en las ordenes): ${s.recurring.count} ` +
+      `(${STORE_CURRENCY}${s.recurring.sales.toFixed(2)} ${STORE_CURRENCY_CODE})`,
+  ].join('\n');
 }
 
 // Embudo de sesiones de la tienda (todo el trafico, no solo el de Meta). Va

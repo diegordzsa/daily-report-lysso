@@ -141,7 +141,10 @@ jobs:
           # META_API_VERSION: 'v26.0'
           # SHOPIFY_API_VERSION: '2026-07'
           # CLAUDE_MODEL: 'claude-sonnet-4-6'
-          # SUBSCRIPTION_TAGS: '[{"tag":"Kaching Subscription First Order","label":"1ª Susc"},{"tag":"appstle_subscription_recurring_order","label":"Recurrentes"}]'
+          # Suscripciones (Kaching): primeras por tag, renovaciones por
+          # source_name=subscription_contract o tag. Defaults en src/config.js.
+          # SUBSCRIPTION_FIRST_ORDER_TAG: 'Kaching Subscription First Order'
+          # SUBSCRIPTION_TAG: 'Kaching Subscription'
           REPORT_DATE: ${{ github.event.inputs.report_date }}
           DRY_RUN: ${{ github.event.inputs.dry_run }}
         run: node src/report.js

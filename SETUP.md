@@ -429,7 +429,8 @@ Estan en `.github/workflows/daily-report.yml`, con los valores medidos.
 | `STORE_CURRENCY` / `_CODE` | `€` / `EUR` | Moneda de la tienda (revenue, AOV) |
 | `AD_CURRENCY` / `_CODE` | `$` / `USD` | Moneda de la cuenta de ads (gasto, CPO) |
 | `STORE_LOCALE` | `es-ES` | Formato de numeros (`1.234,56`) |
-| `SUBSCRIPTION_TAGS` | _(sin usar)_ | JSON de tags de suscripcion, si aplica |
+| `SUBSCRIPTION_FIRST_ORDER_TAG` | `Kaching Subscription First Order` | Tag del primer pedido de una suscripcion (linea "Subs — Primeras") |
+| `SUBSCRIPTION_TAG` | `Kaching Subscription` | Tag que, sin el de primer pedido, marca una renovacion. Tambien cuenta como renovacion todo pedido con `source_name=subscription_contract` |
 
 `DRY_RUN=1` imprime el reporte en el log en vez de publicarlo — util para probar
 sin duplicar mensajes en el canal.
